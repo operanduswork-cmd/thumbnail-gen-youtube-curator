@@ -1,0 +1,38 @@
+# API keys and generated config
+.env
+config.py
+
+# Channel-specific knowledge base (students bring their own)
+knowledge_base/*.jpg
+knowledge_base/*.jpeg
+knowledge_base/*.png
+knowledge_base/*.webp
+knowledge_base/founder/*.jpg
+knowledge_base/founder/*.jpeg
+knowledge_base/founder/*.png
+knowledge_base/founder/*.webp
+knowledge_base/thumbnails_en/*
+knowledge_base/thumbnails_de/*
+!knowledge_base/**/.gitkeep
+
+# Generated files
+knowledge_base/style_profile.json
+knowledge_base/annealing.json
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# IDE
+.vscode/
+.idea/
+
+# Logs / temp
+_deploy_output.txt
+_test_output.txt
+nul
+
+# OS
+.DS_Store
+Thumbs.db
