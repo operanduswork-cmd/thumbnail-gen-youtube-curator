@@ -8,9 +8,14 @@ Each checker returns a dict with:
 """
 
 import base64
+import io
+import json
 import os
 import re
 import subprocess
+
+from openai import OpenAI
+from PIL import Image
 
 
 def check_title_quality(title: str, transcript: str = "") -> dict:
@@ -85,6 +90,46 @@ def check_description_quality(description: str, tags: list) -> dict:
     }
 
 
+def check_thumbnail_visual_quality(thumbnail_base64: str) -> dict:
+    """Use Gemini Vision to detect visually squished/compressed/unnatural thumbnails."""
+    client = OpenAI(
+        base_url=os.environ.get("IMAGE_API_BASE_URL", "https://openrouter.ai/api/v1"),
+        api_key=os.environ.get("IMAGE_API_KEY", os.environ.get("OPENROUTER_API_KEY", "")),
+    )
+
+    prompt = (
+        "Analyze this YouTube thumbnail for visual distortion.\n\n"
+        "Check ONLY these things:\n"
+        "1. Are people/faces squished, compressed, or stretched horizontally or vertically?\n"
+        "2. Are proportions unnatural (narrow faces, elongated bodies, warped text)?\n"
+        "3. Does the image look like it was resized incorrectly?\n\n"
+        "Respond with ONLY valid JSON:\n"
+        '{"natural_proportions": true, "issues": []}\n'
+        "or\n"
+        '{"natural_proportions": false, "issues": ["face appears horizontally compressed"]}\n'
+    )
+
+    response = client.chat.completions.create(
+        model=os.environ.get("IMAGE_MODEL", "google/gemini-2.5-flash"),
+        messages=[{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{thumbnail_base64}"}},
+            ],
+        }],
+    )
+
+    raw = response.choices[0].message.content.strip()
+
+    # Handle markdown code blocks
+    if raw.startswith("```"):
+        raw = raw.split("\n", 1)[1]
+        raw = raw.rsplit("```", 1)[0]
+
+    return json.loads(raw)
+
+
 def check_thumbnail_quality(thumbnail_base64: str) -> dict:
     """Validate thumbnail image data."""
     issues = []
@@ -116,12 +161,43 @@ def check_thumbnail_quality(thumbnail_base64: str) -> dict:
         else:
             issues.append("Data does not have PNG or JPEG header")
 
+    # Check aspect ratio is ~16:9 (landscape)
+    aspect_ok = False
+    img_width = 0
+    img_height = 0
+    if is_image and is_valid_base64:
+        try:
+            img = Image.open(io.BytesIO(decoded))
+            img_width, img_height = img.size
+            ratio = img_width / img_height if img_height > 0 else 0
+            # 16:9 = 1.778, allow ±0.15 tolerance
+            aspect_ok = 1.63 < ratio < 1.93
+            if not aspect_ok:
+                issues.append(f"Aspect ratio {ratio:.2f} is not 16:9 landscape ({img_width}x{img_height})")
+        except Exception:
+            issues.append("Could not read image dimensions")
+
+    # Vision-based check: detect squished/compressed content (only if cheap checks pass)
+    visual_ok = True
+    if is_valid_base64 and is_image and size_ok and aspect_ok:
+        try:
+            visual = check_thumbnail_visual_quality(thumbnail_base64)
+            visual_ok = visual.get("natural_proportions", True)
+            if not visual_ok:
+                issues.extend(visual.get("issues", ["Image appears visually distorted"]))
+        except Exception:
+            visual_ok = True  # don't block on vision API failures
+
     return {
-        "overall_passed": is_valid_base64 and is_image and size_ok,
+        "overall_passed": is_valid_base64 and is_image and size_ok and aspect_ok and visual_ok,
         "is_valid_base64": is_valid_base64,
         "is_image": is_image,
         "size_bytes": decoded_size,
         "size_appropriate": size_ok,
+        "aspect_ok": aspect_ok,
+        "visual_ok": visual_ok,
+        "image_width": img_width,
+        "image_height": img_height,
         "issues": issues,
     }
 

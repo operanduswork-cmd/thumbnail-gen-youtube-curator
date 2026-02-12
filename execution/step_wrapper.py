@@ -107,6 +107,16 @@ def execute_step(
                     for category, lesson_text in quality_lessons:
                         annealing_mgr.record_lesson(step_name, category, lesson_text)
 
+                    # Retry on quality failure if retries remain
+                    attempts += 1
+                    if attempts <= max_retries:
+                        lessons = annealing_mgr.get_lessons_for_step(step_name)
+                        formatted_lessons = annealing_mgr.format_lessons_for_prompt(lessons)
+                        if formatted_lessons:
+                            enriched_args["lessons"] = formatted_lessons
+                        logger.log_retry(step_id, attempts, 0, f"Quality check failed: {quality_results.get('issues', [])}")
+                        continue
+
             # 5. Log success
             outputs_summary = _summarize_output(result)
             logger.end_step(step_id, success=True, outputs_summary=outputs_summary, quality_results=quality_results)
